@@ -16,28 +16,31 @@
 //     least +50 bps (the longer trend is up — the FLAT-mode guard: never buy
 //     into a downtrend), buy when the 60-minute return is +30 bps or better
 //     (ride the morning trend) or -80 bps or worse (buy the deep dip).
-//     Up to 5 adds per position, at least 10 bars apart, with a growing
-//     tranche (pyramiding: each add is 30% larger than the last, so the
-//     bot leans hardest into the trends that keep confirming). A 25-bar
-//     cooldown after a core sell on the same asset stops the bot
-//     re-entering the same whipsaw: in simulation the cooldown alone
-//     turned the reversed window from -$8.98 to +$0.97.
-//   * ENTRY HOURS (round 4): a new position may only OPEN in hours 2, 3, 5
-//     and 6 of the scored window; adds to an open position are free at any
-//     hour. The hours were selected from the first half of the dev window
-//     alone and validated on the second half (the hour family held it at
-//     -$0.11 where the all-hours shape lost -$8.32); across four rounds
-//     this concentration is the largest edge found (100-resample bootstrap
-//     median -$3.88 against -$11.26 all-hours). Its structural cost is
-//     fewer positions, so the first add inside an entry hour is 6% of
-//     equity with a $100 buy floor (not $110): the smaller first slice is
-//     what lifts the dev window from 19 filled orders — below the official
-//     20-order bar — to exactly 20.
+//     Up to 5 adds per position, at least 10 bars apart (5 bars for an
+//     add decided inside an entry hour, round 5), with a growing tranche
+//     (pyramiding: each add is 30% larger than the last, so the bot leans
+//     hardest into the trends that keep confirming). A 25-bar cooldown
+//     after a core sell on the same asset stops the bot re-entering the
+//     same whipsaw: in simulation the cooldown alone turned the reversed
+//     window from -$8.98 to +$0.97.
+//   * ENTRY HOURS (round 4, ladder tightened in round 5): a new position
+//     may only OPEN in hours 2, 3, 5 and 6 of the scored window; adds to
+//     an open position are free at any hour. The hours were selected from
+//     the first half of the dev window alone and validated on the second
+//     half (the hour family held it at -$0.11 where the all-hours shape
+//     lost -$8.32); across five rounds this concentration is the largest
+//     edge found (100-resample bootstrap median -$3.88 against -$11.26
+//     all-hours). Its structural cost is fewer positions, so the first
+//     add inside an entry hour is a smaller tranche — 4% of equity since
+//     round 5 (6% in round 4) with a $100 buy floor (not $110) — and adds
+//     decided inside an entry hour follow the previous filled buy after
+//     5 bars instead of 10: the ladder stacks from a smaller base, faster,
+//     while the trend is still inside its good hour.
 //   * EXITS (per asset, in full): take profit at +180 bps from the
 //     volume-weighted average entry, hard stop at -60 bps, a 360-bar hold
 //     cap, or a trend reversal (240-minute return at -100 bps or worse).
 //     No trailing stop and no fast exit: both were tested and lost money.
-//   * SIZING: the first add is 10% of equity — 6% for a position opened
+//   * SIZING: the first add is 10% of equity — 4% for a position opened
 //     inside an entry hour — and each later add grows by 30% (10%, 13%,
 //     16%, 19%, 22%), still capped by the harness's 50% per-asset weight
 //     room, so any single crash stays cheap (the reversed dev window's
@@ -52,22 +55,27 @@
 //
 // Verified with the kit's own grade-local on the frozen dev window (the
 // server's harness and fill model: 10 bps fee, 5 bps slippage,
-// constant-product impact against each bar's open depth): net +$20.40 on
-// 20 trades, max drawdown 0.59%, +$16.32 at 2x fees. Stress tests (same
+// constant-product impact against each bar's open depth): net +$26.50 on
+// 20 trades, max drawdown 0.58%, +$22.39 at 2x fees. Stress tests (same
 // simulator, kit fill model): the detrended (~0 drift) window nets
-// +$20.20; the time-reversed window nets -$6.51. This shape was picked
-// over the all-hours pyramiding version it replaces (net +$17.66 on 26
-// trades, reversed window -$12.50) and ten round-4 alternatives by the
-// same pre-registered six-component scorecard (real-window average,
-// reversed window, 100-resample bootstrap, the most-trending 12-hour
-// sub-window, half-window consistency, trade-count headroom): it was the
-// lowest total among the variants that clear the official 20-filled-order
-// bar, and it beat the all-hours version on five of the six components.
-// The honest costs: exactly 20 dev fills is a thin headroom over the bar
-// (the all-hours version had 26), and the +$47.24 target set from the
-// best previous edition's winner was NOT reached — the dev window's four
-// assets move ~1% in total, and no causal shape tested in four rounds
-// extracts +4.7% from that without foresight. See the README.
+// +$20.99; the time-reversed window nets -$6.07; the most-trending
+// 12-hour sub-window nets +$27.07, the best of all 21 shapes scored.
+// This shape was picked over the round-4 version it replaces (net
+// +$20.40 on 20 trades, reversed window -$6.51) and every earlier shape
+// by the same pre-registered six-component scorecard (real-window
+// average, reversed window, 100-resample bootstrap, the most-trending
+// 12-hour sub-window, half-window consistency, trade-count headroom),
+// now over a pool of 21 candidates from five rounds: it was the lowest
+// total among the variants that clear the official 20-filled-order bar.
+// The honest costs: exactly 20 dev fills is still a thin headroom over
+// the bar (the all-hours version had 26) — round 5 aimed eight variants
+// at raising the fill count to 23-28 and every one landed at exactly 20
+// (16 core buys + 4 core sells): the ceiling is the number of positions
+// the hour concentration opens, not the add mechanics — and the +$47.24
+// target set from the best previous edition's winner was NOT reached in
+// five rounds either: the dev window's four assets move ~1% in total,
+// and no causal shape tested extracts +4.7% from that without foresight.
+// See the README.
 //
 // Determinism: all decisions use integer (bigint) arithmetic on the bars
 // the harness sends — no floats, no wall clock, no environment, no
