@@ -26,7 +26,10 @@
 //     No trailing stop and no fast exit: both were tested and lost money.
 //   * SIZING: 10% of equity per add keeps any single crash cheap (the
 //     reversed dev window's worst event, NVDAX -375 bps in 4 hours, costs
-//     the bot only a few dollars), and the bot is happy to sit in cash:
+//     the bot only a few dollars). Each buy is floored at $110 before the
+//     cash and weight caps, so an equity dip below $1,000 can never shrink
+//     a tranche under the $100 order minimum and lock the bot out of the
+//     rest of the race. The bot is otherwise happy to sit in cash:
 //     the first target is "don't lose", the second is to ride the few
 //     real trends a 24-hour session offers.
 //
@@ -71,6 +74,14 @@ const REV_EXIT_BPS = -100;
 const COOLDOWN_BARS = 25;
 /** A core buy must be at least this many quote units ($100). */
 const MIN_CORE_NOTIONAL = 100_000_000n;
+/**
+ * Floor for a core buy before the cash/room caps ($110). Without it, any dip
+ * of equity below $1,000 shrinks the 10% tranche under the $100 minimum and
+ * the bot silently stops buying for the rest of the race (a lockout found in
+ * post-build simulation, 2026-12-02). The floor keeps every tranche at or
+ * above the minimum so the bot keeps trading; the caps still apply after it.
+ */
+const MIN_BUY_FLOOR = 110_000_000n;
 /** Max slippage vs the latest close, in bps. */
 const MAX_SLIPPAGE_BPS = 100;
 
@@ -212,6 +223,7 @@ await runBars({
         const dip = fellOver(s.closes, MOM_LOOKBACK, DIP_THR_BPS);
         if (mom || dip) {
           let amt = (state.equity * BigInt(TRANCHE_BPS)) / BPS;
+          if (amt < MIN_BUY_FLOOR) amt = MIN_BUY_FLOOR;
           const room = state.weightRoom(symbol);
           if (amt > room) amt = room;
           if (amt > budget) amt = budget;
