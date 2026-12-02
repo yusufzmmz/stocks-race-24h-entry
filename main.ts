@@ -106,13 +106,15 @@ const TRANCHE_BPS = 1000;
  */
 const ENTRY_HOURS: ReadonlySet<number> = new Set([2, 3, 5, 6]);
 /**
- * First-add tranche inside an entry hour: 6% of equity instead of 10%, so
- * the $100 order minimum is met from a smaller slice and the cash a first
- * buy ties up is lower, letting more distinct positions open inside the
- * good hours (16 core buys on the dev window against 15 for the 10% shape,
- * and 20 filled orders in total — the official bar — against 19).
+ * First-add tranche inside an entry hour: 4% of equity instead of 10%
+ * (round 5; it was 6% in round 4). The $100 in-hour buy floor still applies,
+ * so at ~$1,000 equity the first buy lands at the $100 floor either way —
+ * what the smaller tranche changes is the path after the first dip of
+ * equity and how the pyramiding ladder stacks from a smaller base: on the
+ * dev window the 4% ladder plus the tighter in-hour add gap below lifts
+ * the net from +$20.40 to +$26.50 at the same 20 filled orders.
  */
-const FIRST_TRANCHE_BPS_IN_HOUR = 600;
+const FIRST_TRANCHE_BPS_IN_HOUR = 400;
 /**
  * Pyramiding: each later add's tranche grows by this fraction of the base
  * tranche per filled add already in the position (add k+1 is bought at
@@ -124,6 +126,15 @@ const PYR_STEP_TENTHS = 3n;
 const MAX_ADDS = 5;
 /** Bars that must pass between two filled core buys on the same asset. */
 const ADD_GAP_BARS = 10;
+/**
+ * Inside an entry hour the add gap is 5 bars instead of 10 (round 5): adds
+ * decided in a good hour may follow the previous filled buy sooner, so a
+ * trend that confirms inside its entry hour is ridden harder while it is
+ * still in that hour. Adds decided outside an entry hour keep the 10-bar
+ * gap, and the 25-bar post-sell cooldown is unchanged everywhere — the
+ * cooldown, not the add gap, is the bot's whipsaw protection.
+ */
+const ADD_GAP_BARS_IN_HOUR = 5;
 /** The core sells in full when the gain from the average entry reaches this many bps. */
 const TP_BPS = 180;
 /** ... or when the loss from the average entry reaches this many bps (hard stop). */
@@ -294,21 +305,23 @@ await runBars({
       // 2. CORE ENTRY: while the 240-minute return is at least +50 bps (the
       //    trend is up) and the 25-bar post-sell cooldown has passed, buy
       //    on a 60-minute rise of +30 bps or a 60-minute fall of -80 bps,
-      //    up to 5 filled adds per position, at least 10 bars apart, the
-      //    tranche growing 30% per filled add (pyramiding). A NEW position
-      //    may only open inside an entry hour (2, 3, 5, 6 of the scored
+      //    up to 5 filled adds per position, at least 10 bars apart — 5
+      //    bars for an add decided inside an entry hour — the tranche
+      //    growing 30% per filled add (pyramiding). A NEW position may
+      //    only open inside an entry hour (2, 3, 5, 6 of the scored
       //    window); adds to a held position are allowed in any hour.
       const trendOk = s.closes.length <= TREND_LOOKBACK
         || movedAtLeast(s.closes, TREND_LOOKBACK, TREND_MIN_BPS);
       const coolOk = batch.seq - s.lastSell >= COOLDOWN_BARS;
       const hourOk = inEntryHour || heldQty > 0n;
-      const gapOk = heldQty === 0n || s.adds === 0 || batch.seq - s.lastAdd >= ADD_GAP_BARS;
+      const gapBars = inEntryHour ? ADD_GAP_BARS_IN_HOUR : ADD_GAP_BARS;
+      const gapOk = heldQty === 0n || s.adds === 0 || batch.seq - s.lastAdd >= gapBars;
       const canAdd = (heldQty === 0n || s.adds < MAX_ADDS) && gapOk;
       if (canAdd && trendOk && coolOk && hourOk) {
         const mom = movedAtLeast(s.closes, MOM_LOOKBACK, MOM_THR_BPS);
         const dip = fellOver(s.closes, MOM_LOOKBACK, DIP_THR_BPS);
         if (mom || dip) {
-          // Inside an entry hour, the FIRST add of a position is 6% of
+          // Inside an entry hour, the FIRST add of a position is 4% of
           // equity (see FIRST_TRANCHE_BPS_IN_HOUR); everywhere else the
           // base tranche is 10%. Pyramiding: while a position is held, the
           // tranche grows by PYR_STEP per filled add — (10 + 3*adds)/10
