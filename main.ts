@@ -14,17 +14,21 @@
 //     trends and in deep dips that bounce, not in all-day churn.
 //   * ENTRIES (per asset, independent): while the 240-minute return is at
 //     least +50 bps (the longer trend is up — the FLAT-mode guard: never buy
-//     into a downtrend), buy 10% of equity when the 60-minute return is
-//     +30 bps or better (ride the morning trend) or -80 bps or worse (buy
-//     the deep dip). Up to 4 adds per position (at most 40% of equity in
-//     one asset). A 25-bar cooldown after a core sell on the same asset
-//     stops the bot re-entering the same whipsaw: in simulation the cooldown
-//     alone turned the reversed window from -$8.98 to +$0.97.
+//     into a downtrend), buy when the 60-minute return is +30 bps or better
+//     (ride the morning trend) or -80 bps or worse (buy the deep dip).
+//     Up to 5 adds per position, at least 10 bars apart, with a growing
+//     tranche (pyramiding: each add is 30% larger than the last, so the
+//     bot leans hardest into the trends that keep confirming). A 25-bar
+//     cooldown after a core sell on the same asset stops the bot
+//     re-entering the same whipsaw: in simulation the cooldown alone
+//     turned the reversed window from -$8.98 to +$0.97.
 //   * EXITS (per asset, in full): take profit at +180 bps from the
 //     volume-weighted average entry, hard stop at -60 bps, a 360-bar hold
 //     cap, or a trend reversal (240-minute return at -100 bps or worse).
 //     No trailing stop and no fast exit: both were tested and lost money.
-//   * SIZING: 10% of equity per add keeps any single crash cheap (the
+//   * SIZING: the first add is 10% of equity and each later add grows by
+//     30% (10%, 13%, 16%, 19%, 22%), still capped by the harness's 50%
+//     per-asset weight room, so any single crash stays cheap (the
 //     reversed dev window's worst event, NVDAX -375 bps in 4 hours, costs
 //     the bot only a few dollars). Each buy is floored at $110 before the
 //     cash and weight caps, so an equity dip below $1,000 can never shrink
@@ -58,10 +62,19 @@ const DIP_THR_BPS = 80;
 const TREND_LOOKBACK = 240;
 /** The core buys only while the close over the trend lookback is at least this many bps. */
 const TREND_MIN_BPS = 50;
-/** Share of equity bought per add (10%). */
+/** Share of equity bought on the first add of a position (10%). */
 const TRANCHE_BPS = 1000;
-/** The most filled core buys in one position (at most 40% of equity per asset). */
-const MAX_ADDS = 4;
+/**
+ * Pyramiding: each later add's tranche grows by this fraction of the base
+ * tranche per filled add already in the position (add k+1 is bought at
+ * (1 + PYR_STEP * k) times the base tranche: 10%, 13%, 16%, 19%, 22%).
+ * Expressed in tenths so the arithmetic stays integer-exact.
+ */
+const PYR_STEP_TENTHS = 3n;
+/** The most filled core buys in one position. */
+const MAX_ADDS = 5;
+/** Bars that must pass between two filled core buys on the same asset. */
+const ADD_GAP_BARS = 10;
 /** The core sells in full when the gain from the average entry reaches this many bps. */
 const TP_BPS = 180;
 /** ... or when the loss from the average entry reaches this many bps (hard stop). */
@@ -97,6 +110,8 @@ interface SymState {
   entryBar: number;
   /** Seq of the batch the latest core sell of the symbol filled on. */
   lastSell: number;
+  /** Seq of the batch the latest core buy of the symbol filled on. */
+  lastAdd: number;
   /** Volume-weighted average entry price of the position (raw price units). */
   entryPrice: bigint;
   entryPriceQty: bigint;
@@ -119,6 +134,7 @@ function stateFor(symbol: string): SymState {
       adds: 0,
       entryBar: -1,
       lastSell: -1_000_000,
+      lastAdd: -1_000_000,
       entryPrice: 0n,
       entryPriceQty: 0n,
       entryQty: 0n,
@@ -166,6 +182,7 @@ await runBars({
         s.entryPrice = s.entryQty > 0n ? s.entryPriceQty / s.entryQty : 0n;
         if (s.adds === 0) s.entryBar = batch.seq;
         s.adds += 1;
+        s.lastAdd = batch.seq;
       }
       if (fill.side === 'sell' && fill.client_id.startsWith('coresell')) {
         s.adds = 0;
@@ -212,17 +229,23 @@ await runBars({
 
       // 2. CORE ENTRY: while the 240-minute return is at least +50 bps (the
       //    trend is up) and the 25-bar post-sell cooldown has passed, buy
-      //    10% of equity on a 60-minute rise of +30 bps or a 60-minute fall
-      //    of -80 bps, up to 4 filled adds per position.
+      //    on a 60-minute rise of +30 bps or a 60-minute fall of -80 bps,
+      //    up to 5 filled adds per position, at least 10 bars apart, the
+      //    tranche growing 30% per filled add (pyramiding).
       const trendOk = s.closes.length <= TREND_LOOKBACK
         || movedAtLeast(s.closes, TREND_LOOKBACK, TREND_MIN_BPS);
       const coolOk = batch.seq - s.lastSell >= COOLDOWN_BARS;
-      const canAdd = heldQty === 0n || s.adds < MAX_ADDS;
+      const gapOk = heldQty === 0n || s.adds === 0 || batch.seq - s.lastAdd >= ADD_GAP_BARS;
+      const canAdd = (heldQty === 0n || s.adds < MAX_ADDS) && gapOk;
       if (canAdd && trendOk && coolOk) {
         const mom = movedAtLeast(s.closes, MOM_LOOKBACK, MOM_THR_BPS);
         const dip = fellOver(s.closes, MOM_LOOKBACK, DIP_THR_BPS);
         if (mom || dip) {
-          let amt = (state.equity * BigInt(TRANCHE_BPS)) / BPS;
+          // Pyramiding: while a position is held, the tranche grows by
+          // PYR_STEP per filled add — (10 + 3*adds)/10 times the base.
+          let amt = heldQty > 0n
+            ? (state.equity * BigInt(TRANCHE_BPS) * (10n + PYR_STEP_TENTHS * BigInt(s.adds))) / (BPS * 10n)
+            : (state.equity * BigInt(TRANCHE_BPS)) / BPS;
           if (amt < MIN_BUY_FLOOR) amt = MIN_BUY_FLOOR;
           const room = state.weightRoom(symbol);
           if (amt > room) amt = room;
