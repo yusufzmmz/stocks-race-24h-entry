@@ -39,9 +39,16 @@
 //
 // Verified with the kit's own grade-local on the frozen dev window (the
 // server's harness and fill model: 10 bps fee, 5 bps slippage,
-// constant-product impact against each bar's open depth). Stress tests
-// (same simulator, kit fill model): dev window reversed and dev window
-// detrended to ~0 drift — both positive. See the README for the numbers.
+// constant-product impact against each bar's open depth): net +$17.66 on
+// 26 trades, max drawdown 0.64%, +$12.76 at 2x fees. Stress tests (same
+// simulator, kit fill model): the detrended (~0 drift) window nets
+// +$13.29; the time-reversed window nets -$12.50 — the pyramiding leans
+// into confirmed trends, so a fully reversed window costs more than the
+// flat sizing did. That trade was chosen deliberately: across a
+// pre-registered six-component scorecard (real-window average, reversed
+// window, 100-resample bootstrap, the most-trending 12-hour sub-window,
+// half-window consistency, trade-count headroom) this shape beat the
+// flat-tranche version and both alternatives. See the README.
 //
 // Determinism: all decisions use integer (bigint) arithmetic on the bars
 // the harness sends — no floats, no wall clock, no environment, no
